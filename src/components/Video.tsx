@@ -27,6 +27,9 @@ export function Video({
   const videoRef = useRef<HTMLVideoElement>(null)
   const faceLandmarkerRef = useRef<FaceLandmarker | null>(null)
   const animationFrameRef = useRef<number | null>(null)
+  const lastSmileScoreRef = useRef<number>(0)
+  const lastHasSmiledRef = useRef<boolean>(false)
+  const lastUpdateTimeRef = useRef<number>(0)
 
   const setup = async () => {
     if (!videoRef.current) return
@@ -59,6 +62,13 @@ export function Video({
   const predict = async () => {
     if (!videoRef.current) return
     const nowMs = Date.now()
+
+    // Throttle updates to every 100ms to prevent excessive re-renders
+    if (nowMs - lastUpdateTimeRef.current < 100) {
+      animationFrameRef.current = requestAnimationFrame(predict)
+      return
+    }
+
     if (lastVideoTime !== videoRef.current.currentTime) {
       setLastVideoTime(videoRef.current.currentTime)
       const faceResults = faceLandmarkerRef.current?.detectForVideo(videoRef.current, nowMs)
@@ -73,10 +83,22 @@ export function Video({
           cat => cat.categoryName === 'mouthSmileRight' || cat.categoryName === 'mouthSmileLeft',
         )
         if (smileCategory) {
-          setSmileScore(Number(smileCategory.score.toFixed(2)))
-          if (smileCategory.score >= 0.8) {
-            setHasSmiled(true)
+          const newSmileScore = Number(smileCategory.score.toFixed(2))
+          const newHasSmiled = smileCategory.score >= 0.8
+
+          // Only update state if there's a meaningful change (0.05 threshold)
+          if (Math.abs(newSmileScore - lastSmileScoreRef.current) >= 0.05) {
+            setSmileScore(newSmileScore)
+            lastSmileScoreRef.current = newSmileScore
           }
+
+          // Only update hasSmiled if it changed
+          if (newHasSmiled !== lastHasSmiledRef.current) {
+            setHasSmiled(newHasSmiled)
+            lastHasSmiledRef.current = newHasSmiled
+          }
+
+          lastUpdateTimeRef.current = nowMs
         }
       }
     }
@@ -120,67 +142,69 @@ export function Video({
   }, [smileScore])
 
   // Enhanced animated smile shape component with Framer Motion
-  const SmileIndicator = ({ score }: { score: number }) => {
-    const fillPercentage = Math.min(score * 100, 100)
+  const SmileIndicator = useMemo(() => {
+    return ({ score }: { score: number }) => {
+      const fillPercentage = Math.min(score * 100, 100)
 
-    // Get emoji based on smile score
-    const getSmileEmoji = () => {
-      if (score < 0.2) return '😐' // neutral
-      if (score < 0.4) return '🙂' // slight smile
-      if (score < 0.6) return '😊' // gentle smile
-      if (score < 0.8) return '😄' // big smile
-      return '😁' // huge smile
-    }
+      // Get emoji based on smile score
+      const getSmileEmoji = () => {
+        if (score < 0.2) return '😐' // neutral
+        if (score < 0.4) return '🙂' // slight smile
+        if (score < 0.6) return '😊' // gentle smile
+        if (score < 0.8) return '😄' // big smile
+        return '😁' // huge smile
+      }
 
-    const currentEmoji = getSmileEmoji()
+      const currentEmoji = getSmileEmoji()
 
-    return (
-      <div className="relative mx-auto mb-4">
-        {/* Animated emoji container */}
-        <motion.div
-          className="w-full h-full flex items-center justify-center"
-          animate={{
-            scale: smileStatus === 'big' ? [1, 1.2, 1] : 1,
-            rotate: smileStatus === 'big' ? [0, -3, 3, 0] : 0,
-          }}
-          transition={{
-            scale: { duration: 0.6, ease: 'easeInOut' },
-            rotate: { duration: 0.8, repeat: smileStatus === 'big' ? Infinity : 0 },
-          }}
-        >
+      return (
+        <div className="relative mx-auto mb-4">
+          {/* Animated emoji container */}
           <motion.div
-            className="text-9xl"
+            className="w-full h-full flex items-center justify-center"
             animate={{
-              scale: [0.8, 1.1, 1],
-              opacity: 1,
+              scale: smileStatus === 'big' ? [1, 1.2, 1] : 1,
+              rotate: smileStatus === 'big' ? [0, -3, 3, 0] : 0,
             }}
             transition={{
-              duration: 0.4,
-              ease: 'easeOut',
-              scale: {
-                duration: 0.3,
-                ease: 'easeOut',
-              },
+              scale: { duration: 0.6, ease: 'easeInOut' },
+              rotate: { duration: 0.8, repeat: smileStatus === 'big' ? Infinity : 0 },
             }}
           >
-            {currentEmoji}
+            <motion.div
+              className="text-9xl"
+              animate={{
+                scale: [0.8, 1.1, 1],
+                opacity: 1,
+              }}
+              transition={{
+                duration: 0.4,
+                ease: 'easeOut',
+                scale: {
+                  duration: 0.3,
+                  ease: 'easeOut',
+                },
+              }}
+            >
+              {currentEmoji}
+            </motion.div>
           </motion.div>
-        </motion.div>
 
-        {/* Score text below emoji */}
-        <motion.div
-          className="absolute -bottom-12 left-1/2 transform -translate-x-1/2"
-          animate={{
-            scale: smileStatus === 'big' ? 1.1 : 1,
-            color: smileStatus === 'big' ? '#059669' : '#374151',
-          }}
-          transition={{ duration: 0.3 }}
-        >
-          <span className="text-3xl font-bold">{Math.round(fillPercentage)}%</span>
-        </motion.div>
-      </div>
-    )
-  }
+          {/* Score text below emoji */}
+          <motion.div
+            className="absolute -bottom-12 left-1/2 transform -translate-x-1/2"
+            animate={{
+              scale: smileStatus === 'big' ? 1.1 : 1,
+              color: smileStatus === 'big' ? '#059669' : '#374151',
+            }}
+            transition={{ duration: 0.3 }}
+          >
+            <span className="text-3xl font-bold">{Math.round(fillPercentage)}%</span>
+          </motion.div>
+        </div>
+      )
+    }
+  }, [smileStatus])
 
   const cleanup = () => {
     // Stop animation frame
